@@ -6,19 +6,21 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,9 +30,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -48,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,8 +72,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { SettingsScreen() }
+        setContent { SettingsApp() }
     }
+}
+
+private enum class Screen(val title: String) {
+    Home("Cristal"),
+    Languages("Idiomas y teclados"),
+    Preferences("Preferencias"),
+    Correction("Corrección de texto"),
+    Theme("Tema"),
+    About("Acerca de"),
 }
 
 private fun isEnabled(ctx: Context): Boolean {
@@ -72,12 +95,12 @@ private fun isSelected(ctx: Context): Boolean =
         ?.startsWith(ctx.packageName) == true
 
 @Composable
-fun SettingsScreen() {
+fun SettingsApp() {
     val ctx = LocalContext.current
     var s by remember { mutableStateOf(SettingsStore.load(ctx)) }
+    var screen by remember { mutableStateOf(Screen.Home) }
     var enabled by remember { mutableStateOf(isEnabled(ctx)) }
     var selected by remember { mutableStateOf(isSelected(ctx)) }
-    var test by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         while (true) {
             enabled = isEnabled(ctx)
@@ -85,14 +108,16 @@ fun SettingsScreen() {
             delay(1000)
         }
     }
-    fun update(n: GlassSettings) {
+    val update: (KbSettings) -> Unit = { n ->
         s = n
         SettingsStore.save(ctx, n)
     }
+    BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
 
+    val light = s.light
     val ink = inkOf(s)
-    val scheme = if (s.light) lightColorScheme(primary = Color(0xFF3C78FF))
-    else darkColorScheme(primary = Color.White, onPrimary = Color(0xFF141820))
+    val scheme = if (light) lightColorScheme(primary = Color(0xFF3C78FF))
+    else darkColorScheme(primary = Color(0xFF8FB2FF), onPrimary = Color(0xFF0D1730))
 
     MaterialTheme(colorScheme = scheme) {
         Box(Modifier.fillMaxSize()) {
@@ -100,104 +125,257 @@ fun SettingsScreen() {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
                     .systemBarsPadding()
                     .imePadding()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text("Cristal", color = ink, fontSize = 44.sp, fontWeight = FontWeight.Bold)
-                Text("Teclado de cristal líquido", color = ink.copy(alpha = 0.75f), fontSize = 17.sp)
-
-                GlassCard(s) {
-                    Step(1, "Activa Cristal", "Enciéndelo en la lista de teclados del sistema.", enabled, ink) {
-                        ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (screen == Screen.Home) {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)) {
+                        Text("Cristal", color = ink, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                        Text("Ajustes del teclado", color = ink.copy(alpha = 0.7f), fontSize = 16.sp)
                     }
-                    Step(2, "Elígelo como teclado", "Selecciona Cristal en el selector.", selected, ink) {
-                        (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
-                    }
-                }
-
-                GlassCard(s) {
-                    Text("Pruébalo aquí", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(
-                        value = test,
-                        onValueChange = { test = it },
-                        placeholder = { Text("Escribe algo…") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                GlassCard(s) {
-                    Text("Fondo", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                } else {
                     Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PRESETS.forEachIndexed { i, p ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    Modifier
-                                        .size(56.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(Brush.linearGradient(p.blobs.take(3)))
-                                        .border(
-                                            if (i == s.preset) 3.dp else 1.dp,
-                                            if (i == s.preset) ink else Color.White.copy(alpha = 0.4f),
-                                            RoundedCornerShape(16.dp),
-                                        )
-                                        .clickable { update(s.copy(preset = i, light = p.light)) }
-                                )
-                                Text(p.name, color = ink, fontSize = 13.sp)
-                            }
+                        IconButton(onClick = { screen = Screen.Home }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = ink)
                         }
+                        Text(screen.title, color = ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    SliderRow("Desenfoque", s.blur, 0f..40f, "${s.blur.toInt()}", ink) { update(s.copy(blur = it)) }
-                    SliderRow("Transparencia", s.alpha, 0.04f..0.45f, "${(s.alpha * 100).toInt()}", ink) { update(s.copy(alpha = it)) }
-                    SliderRow("Ondulación", s.wave, 0f..40f, "${s.wave.toInt()}", ink) { update(s.copy(wave = it)) }
-                    SliderRow("Brillo", s.bright, 0.8f..1.4f, "${(s.bright * 100).toInt()}", ink) { update(s.copy(bright = it)) }
-                    SwitchRow("Cristal claro", s.light, ink) { update(s.copy(light = it)) }
-                    SwitchRow("Vibración al escribir", s.haptics, ink) { update(s.copy(haptics = it)) }
-                    Text(
-                        "La ondulación necesita Android 13 o superior y el desenfoque Android 12 o superior.",
-                        color = ink.copy(alpha = 0.7f),
-                        fontSize = 13.sp,
-                    )
                 }
-                Text("Versión 0.1.0 · todo se procesa en tu teléfono", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    when (screen) {
+                        Screen.Home -> HomeScreen(s, ink, enabled, selected) { screen = it }
+                        Screen.Languages -> LanguagesScreen(s, ink, update)
+                        Screen.Preferences -> PreferencesScreen(s, ink, update)
+                        Screen.Correction -> CorrectionScreen(s, ink, update)
+                        Screen.Theme -> ThemeScreen(s, ink, update)
+                        Screen.About -> AboutScreen(s, ink)
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
             }
         }
     }
 }
 
+/* ---------------- pantallas ---------------- */
+
 @Composable
-private fun GlassCard(s: GlassSettings, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
+private fun HomeScreen(s: KbSettings, ink: Color, enabled: Boolean, selected: Boolean, go: (Screen) -> Unit) {
+    val ctx = LocalContext.current
+    if (!enabled || !selected) {
+        Card(s) {
+            Text("Primeros pasos", color = ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Step(1, "Activa Cristal", "Enciéndelo en la lista de teclados.", enabled, ink) {
+                ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            Step(2, "Elígelo como teclado", "Selecciona Cristal en el selector.", selected, ink) {
+                (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+            }
+        }
+    }
+    Card(s, padded = false) {
+        NavRow(Icons.AutoMirrored.Filled.List, "Idiomas y teclados",
+            s.layouts.joinToString(", ") { layoutById(it).name }, ink) { go(Screen.Languages) }
+        NavRow(Icons.Filled.Settings, "Preferencias", "Fila de números, altura, sonido, vibración", ink) { go(Screen.Preferences) }
+        NavRow(Icons.Filled.Edit, "Corrección de texto", "Sugerencias, autocorrección, mayúsculas", ink) { go(Screen.Correction) }
+        NavRow(Icons.Filled.Star, "Tema", (PRESETS.firstOrNull { it.id == s.presetId } ?: PRESETS[0]).name, ink) { go(Screen.Theme) }
+        NavRow(Icons.Filled.Info, "Acerca de", "Versión y privacidad", ink) { go(Screen.About) }
+    }
+    TestField(s, ink)
+}
+
+@Composable
+private fun LanguagesScreen(s: KbSettings, ink: Color, update: (KbSettings) -> Unit) {
+    Card(s) {
+        Text(
+            "Activa los teclados que uses. Con más de uno aparece la tecla del globo para cambiar entre ellos.",
+            color = ink.copy(alpha = 0.75f), fontSize = 14.sp,
+        )
+        LAYOUTS.forEach { l ->
+            val on = l.id in s.layouts
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                    val list = if (on) s.layouts - l.id else s.layouts + l.id
+                    if (list.isNotEmpty()) {
+                        val ordered = LAYOUTS.map { it.id }.filter { it in list }
+                        update(s.copy(layouts = ordered, currentLayout = if (s.currentLayout in ordered) s.currentLayout else ordered.first()))
+                    }
+                }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = on, onCheckedChange = null)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(l.name, color = ink, fontSize = 16.sp)
+                    Text(l.rows.joinToString(" · ") { it.take(6).uppercase() }, color = ink.copy(alpha = 0.6f), fontSize = 12.sp)
+                }
+            }
+        }
+        Text(
+            "La predicción funciona en español e inglés. En los demás idiomas aprende de lo que escribes.",
+            color = ink.copy(alpha = 0.6f), fontSize = 13.sp,
+        )
+    }
+}
+
+@Composable
+private fun PreferencesScreen(s: KbSettings, ink: Color, update: (KbSettings) -> Unit) {
+    Section("Teclas", s, ink) {
+        SwitchRow("Fila de números", "Números siempre visibles arriba", s.numberRow, ink) { update(s.copy(numberRow = it)) }
+        SwitchRow("Símbolos en las teclas", "Muestra el símbolo de la pulsación larga", s.symbolHints, ink) { update(s.copy(symbolHints = it)) }
+        SwitchRow("Tecla de emojis", "En la fila de abajo", s.emojiKey, ink) { update(s.copy(emojiKey = it)) }
+        SwitchRow("Teclado numérico", "En campos de número y teléfono", s.numberPad, ink) { update(s.copy(numberPad = it)) }
+        SwitchRow("Mover el cursor con la barra espaciadora", "Desliza el dedo sobre el espacio", s.spaceCursor, ink) { update(s.copy(spaceCursor = it)) }
+    }
+    Section("Tamaño", s, ink) {
+        ChoiceRow("Altura del teclado", listOf("Baja", "Normal", "Alta"), s.heightLevel, ink) { update(s.copy(heightLevel = it)) }
+        SliderRow("Tamaño de letra", s.fontScale, 0.85f..1.25f, "${(s.fontScale * 100).toInt()}%", ink) { update(s.copy(fontScale = it)) }
+        SliderRow("Esquinas", s.corner, 4f..22f, "${s.corner.toInt()}", ink) { update(s.copy(corner = it)) }
+    }
+    Section("Al pulsar", s, ink) {
+        SwitchRow("Vista previa", "Burbuja con la letra al tocar", s.popup, ink) { update(s.copy(popup = it)) }
+        SwitchRow("Vibración", null, s.haptics, ink) { update(s.copy(haptics = it)) }
+        SwitchRow("Sonido", null, s.sound, ink) { update(s.copy(sound = it)) }
+        SliderRow("Pulsación larga", s.longPressMs.toFloat(), 250f..700f, "${s.longPressMs} ms", ink) {
+            update(s.copy(longPressMs = it.toInt()))
+        }
+    }
+}
+
+@Composable
+private fun CorrectionScreen(s: KbSettings, ink: Color, update: (KbSettings) -> Unit) {
+    val ctx = LocalContext.current
+    var cleared by remember { mutableStateOf(false) }
+    Section("Sugerencias", s, ink) {
+        SwitchRow("Mostrar sugerencias", "Barra de palabras sobre el teclado", s.suggestions, ink) { update(s.copy(suggestions = it)) }
+        SwitchRow("Autocorrección", "Corrige al pulsar espacio", s.autocorrect, ink) { update(s.copy(autocorrect = it)) }
+        SwitchRow("Aprender mis palabras", "Recuerda palabras y frases que usas", s.learn, ink) { update(s.copy(learn = it)) }
+    }
+    Section("Escritura", s, ink) {
+        SwitchRow("Mayúsculas automáticas", "Al empezar una frase", s.autoCaps, ink) { update(s.copy(autoCaps = it)) }
+        SwitchRow("Punto con doble espacio", null, s.doubleSpace, ink) { update(s.copy(doubleSpace = it)) }
+    }
+    Card(s) {
+        Text("Palabras aprendidas", color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text("Se guardan solo en este teléfono.", color = ink.copy(alpha = 0.7f), fontSize = 14.sp)
+        OutlinedButton(onClick = { SettingsStore.clearLearned(ctx); cleared = true }) {
+            Text(if (cleared) "Borradas" else "Borrar palabras aprendidas")
+        }
+    }
+}
+
+@Composable
+private fun ThemeScreen(s: KbSettings, ink: Color, update: (KbSettings) -> Unit) {
+    Card(s) {
+        Text("Sobrios", color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        PresetGrid(PRESETS.filter { !it.colorful }, s, ink, update)
+        Text("Colores", color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        PresetGrid(PRESETS.filter { it.colorful }, s, ink, update)
+    }
+    Section("Cristal", s, ink) {
+        SwitchRow("Efecto cristal", "Brillos, reflejos y ondas al tocar", s.glassEffects, ink) { update(s.copy(glassEffects = it)) }
+        SwitchRow("Bordes de las teclas", null, s.keyBorders, ink) { update(s.copy(keyBorders = it)) }
+        SwitchRow("Fondo animado", "Apágalo para ahorrar batería", s.animateBg, ink) { update(s.copy(animateBg = it)) }
+        SliderRow("Desenfoque", s.blur, 0f..40f, "${s.blur.toInt()}", ink) { update(s.copy(blur = it)) }
+        SliderRow("Transparencia", s.alpha, 0.04f..0.45f, "${(s.alpha * 100).toInt()}", ink) { update(s.copy(alpha = it)) }
+        SliderRow("Ondulación", s.wave, 0f..30f, "${s.wave.toInt()}", ink) { update(s.copy(wave = it)) }
+        SliderRow("Brillo", s.bright, 0.8f..1.3f, "${(s.bright * 100).toInt()}", ink) { update(s.copy(bright = it)) }
+        Text(
+            "El desenfoque necesita Android 12 o superior y la ondulación Android 13 o superior.",
+            color = ink.copy(alpha = 0.6f), fontSize = 13.sp,
+        )
+    }
+    TestField(s, ink)
+}
+
+@Composable
+private fun AboutScreen(s: KbSettings, ink: Color) {
+    Card(s) {
+        Text("Cristal 0.2.0", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Todo lo que escribes se procesa en tu teléfono. El teclado no tiene permiso de Internet y no envía nada.",
+            color = ink.copy(alpha = 0.8f), fontSize = 14.sp,
+        )
+        Text("Código: github.com/hossa2016/cristal-teclado", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+    }
+}
+
+/* ---------------- piezas ---------------- */
+
+@Composable
+private fun Card(s: KbSettings, padded: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color.White.copy(alpha = if (s.light) 0.55f else 0.14f))
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.7f), Color.White.copy(alpha = 0.1f))), shape)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .background(if (s.light) Color.White.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.06f))), shape)
+            .padding(if (padded) 16.dp else 4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (padded) 10.dp else 0.dp),
         content = content,
     )
+}
+
+@Composable
+private fun Section(title: String, s: KbSettings, ink: Color, content: @Composable ColumnScope.() -> Unit) {
+    Text(title, color = ink.copy(alpha = 0.7f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
+    Card(s, content = content)
+}
+
+@Composable
+private fun NavRow(icon: ImageVector, title: String, subtitle: String, ink: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = ink.copy(alpha = 0.65f), fontSize = 13.sp, maxLines = 1)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = ink.copy(alpha = 0.5f))
+    }
 }
 
 @Composable
 private fun Step(n: Int, title: String, body: String, done: Boolean, ink: Color, onClick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(
-            Modifier.size(34.dp).clip(CircleShape)
-                .background(if (done) Color(0xFF2BC48A) else Color.White.copy(alpha = 0.25f)),
+            Modifier.size(32.dp).clip(CircleShape)
+                .background(if (done) Color(0xFF2BC48A) else Color.White.copy(alpha = 0.2f)),
             contentAlignment = Alignment.Center,
         ) { Text(if (done) "✓" else "$n", color = if (done) Color.White else ink, fontWeight = FontWeight.Bold) }
         Column(Modifier.weight(1f)) {
-            Text(title, color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(body, color = ink.copy(alpha = 0.75f), fontSize = 14.sp)
+            Text(title, color = ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(body, color = ink.copy(alpha = 0.7f), fontSize = 13.sp)
         }
-        Button(onClick = onClick, colors = ButtonDefaults.buttonColors()) { Text(if (done) "Listo" else "Abrir") }
+        Button(onClick = onClick) { Text(if (done) "Listo" else "Abrir") }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, ink: Color, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onChange(!checked) }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = ink, fontSize = 15.sp)
+            if (subtitle != null) Text(subtitle, color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
@@ -210,17 +388,83 @@ private fun SliderRow(
     ink: Color,
     onChange: (Float) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = ink, fontSize = 14.sp, modifier = Modifier.width(110.dp))
-        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f))
-        Text(shown, color = ink.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.width(36.dp).padding(start = 6.dp))
+    Column {
+        Row {
+            Text(label, color = ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text(shown, color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+        }
+        Slider(value = value.coerceIn(range), onValueChange = onChange, valueRange = range)
     }
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, ink: Color, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+private fun ChoiceRow(label: String, options: List<String>, selected: Int, ink: Color, onSelect: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, color = ink, fontSize = 15.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEachIndexed { i, o ->
+                val on = i == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+                        .border(if (on) 2.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+                        .clickable { onSelect(i) },
+                    contentAlignment = Alignment.Center,
+                ) { Text(o, color = ink, fontSize = 14.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetGrid(list: List<Preset>, s: KbSettings, ink: Color, update: (KbSettings) -> Unit) {
+    list.chunked(3).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            row.forEach { p ->
+                val on = p.id == s.presetId
+                val shape = RoundedCornerShape(16.dp)
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .clip(shape)
+                            .background(
+                                if (p.id == "auto") Brush.horizontalGradient(listOf(Color(0xFF1C1D22), Color(0xFF1C1D22), Color(0xFFE6E8ED), Color(0xFFE6E8ED)))
+                                else Brush.linearGradient(p.base + p.blobs.take(2))
+                            )
+                            .border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.3f), shape)
+                            .clickable { update(s.copy(presetId = p.id)) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // Mini tecla de muestra
+                        Box(
+                            Modifier.size(34.dp, 26.dp).clip(RoundedCornerShape(7.dp))
+                                .background(Color.White.copy(alpha = if (p.light) 0.7f else 0.2f))
+                                .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                        )
+                    }
+                    Text(p.name, color = ink, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun TestField(s: KbSettings, ink: Color) {
+    var test by remember { mutableStateOf("") }
+    Card(s) {
+        Text("Pruébalo aquí", color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(
+            value = test,
+            onValueChange = { test = it },
+            placeholder = { Text("Escribe algo…") },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

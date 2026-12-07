@@ -78,7 +78,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cristal.teclado.GlassBackground
-import com.cristal.teclado.GlassSettings
+import com.cristal.teclado.KbSettings
 import com.cristal.teclado.inkOf
 import kotlinx.coroutines.launch
 import kotlin.math.max
@@ -95,6 +95,9 @@ interface KeyActions {
     fun openSettings()
     fun hideKeyboard()
     fun showPicker()
+    fun nextLayout()
+    fun moveCursor(steps: Int)
+    fun click(action: KeyAction)
 }
 
 /** Estado que la interfaz observa; el servicio del teclado lo actualiza. */
@@ -103,7 +106,7 @@ class KbState {
     var panel by mutableStateOf(Panel.Keys)
     var shift by mutableStateOf(ShiftMode.Once)
     var suggestions by mutableStateOf<List<String>>(emptyList())
-    var settings by mutableStateOf(GlassSettings())
+    var settings by mutableStateOf(KbSettings())
     var toolbar by mutableStateOf(false)
     var preview by mutableStateOf<KeyPreview?>(null)
     var rootSize by mutableStateOf(IntSize.Zero)
@@ -171,7 +174,7 @@ private fun TopBar(state: KbState, actions: KeyActions, ink: Color) {
             Icon(Icons.Filled.Menu, contentDescription = "Herramientas", tint = ink)
         }
         Spacer(Modifier.width(4.dp))
-        if (state.toolbar) {
+        if (state.toolbar || !state.settings.suggestions) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
                 BarButton({
                     state.panel = if (state.panel == Panel.Emoji) Panel.Keys else Panel.Emoji
@@ -253,11 +256,20 @@ private fun SuggestionBar(state: KbState, actions: KeyActions, ink: Color, modif
 
 @Composable
 private fun KeyRows(state: KbState, actions: KeyActions, ink: Color) {
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        layout(state.layer).forEach { row ->
+    val s = state.settings
+    val keyH = s.keyHeightDp
+    val rows = keyRows(state.layer, s)
+    val hasNumberRow = state.layer == Layer.Abc && s.numberRow
+    Column(verticalArrangement = Arrangement.spacedBy(if (s.heightLevel == 0) 7.dp else 9.dp)) {
+        rows.forEachIndexed { r, row ->
+            val h = if (hasNumberRow && r == 0) keyH - 8 else if (state.layer == Layer.Pad) keyH + 6 else keyH
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { spec ->
-                    GlassKey(spec, state, actions, ink, Modifier.weight(spec.weight).height(48.dp))
+                    if (spec.action is KeyAction.Gap) {
+                        Spacer(Modifier.weight(spec.weight))
+                    } else {
+                        GlassKey(spec, state, actions, ink, Modifier.weight(spec.weight).height(h.dp))
+                    }
                 }
             }
         }
@@ -277,11 +289,14 @@ private fun Modifier.glass(
     fill: Color,
     light: State<Offset>,
     origin: State<Offset>,
+    effects: Boolean = true,
+    borders: Boolean = true,
 ): Modifier = this
-    .shadow(2.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
+    .shadow(if (effects) 2.dp else 0.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
     .clip(shape)
     .drawBehind {
         drawRect(fill)
+        if (!effects) return@drawBehind
         drawRect(
             Brush.verticalGradient(
                 0f to Color.White.copy(alpha = 0.24f),
@@ -299,10 +314,12 @@ private fun Modifier.glass(
             )
         }
     }
-    .border(
-        1.dp,
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.12f))),
-        shape,
+    .then(
+        if (borders) Modifier.border(
+            1.dp,
+            Brush.verticalGradient(listOf(Color.White.copy(alpha = if (effects) 0.85f else 0.35f), Color.White.copy(alpha = 0.12f))),
+            shape,
+        ) else Modifier
     )
 
 @Composable
@@ -319,10 +336,10 @@ private fun GlassKey(spec: KeySpec, state: KbState, actions: KeyActions, ink: Co
     val currentLabel by rememberUpdatedState(label)
     val currentSpec by rememberUpdatedState(spec)
     val s = state.settings
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(s.corner.dp)
 
     val isFn = spec.action is KeyAction.Shift || spec.action is KeyAction.Delete ||
-        spec.action is KeyAction.Switch || spec.action is KeyAction.Emoji
+        spec.action is KeyAction.Switch || spec.action is KeyAction.Emoji || spec.action is KeyAction.Language
     val fill = when {
         spec.action is KeyAction.Enter -> ACCENT.copy(alpha = 0.8f)
         s.light -> Color.White.copy(alpha = (s.alpha + if (isFn) 0.18f else 0.38f).coerceAtMost(0.95f))
@@ -337,6 +354,8 @@ private fun GlassKey(spec: KeySpec, state: KbState, actions: KeyActions, ink: Co
             KeyAction.Enter -> actions.onEnter()
             KeyAction.Space -> actions.onSpace()
             KeyAction.Emoji -> state.panel = Panel.Emoji
+            KeyAction.Language -> actions.nextLayout()
+            KeyAction.Gap -> Unit
             is KeyAction.Switch -> {
                 state.layer = a.to
                 state.panel = Panel.Keys
@@ -355,11 +374,11 @@ private fun GlassKey(spec: KeySpec, state: KbState, actions: KeyActions, ink: Co
                 scaleX = scale.value
                 scaleY = scale.value
             }
-            .glass(shape, fill, state.light, origin)
+            .glass(shape, fill, state.light, origin, s.glassEffects, s.keyBorders)
             .drawWithContent {
                 drawContent()
                 val p = ripple.value
-                if (p < 1f) {
+                if (p < 1f && state.settings.glassEffects) {
                     drawCircle(
                         Color.White.copy(alpha = 0.55f * (1f - p)),
                         radius = size.maxDimension * 1.2f * p,
@@ -380,11 +399,42 @@ private fun GlassKey(spec: KeySpec, state: KbState, actions: KeyActions, ink: Co
                         ripple.animateTo(1f, tween(450))
                     }
                     if (state.settings.haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    actions.click(sp.action)
                     val textAction = sp.action as? KeyAction.Text
-                    if (textAction != null) state.preview = KeyPreview(text, bounds)
+                    if (textAction != null && state.settings.popup) state.preview = KeyPreview(text, bounds)
                     if (sp.action is KeyAction.Delete) actions.onDelete()
 
-                    val first = withTimeoutOrNull(380L) { waitForUpOrCancellation() ?: CANCELLED }
+                    if (sp.action is KeyAction.Space && state.settings.spaceCursor) {
+                        // Deslizar sobre la barra espaciadora mueve el cursor.
+                        val step = 14.dp.toPx()
+                        var lastX = down.position.x
+                        var moved = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val c = ev.changes.firstOrNull() ?: break
+                            if (!c.pressed) {
+                                if (!moved) {
+                                    if (c.uptimeMillis - down.uptimeMillis > state.settings.longPressMs) actions.showPicker()
+                                    else fire(sp, text)
+                                }
+                                break
+                            }
+                            val dx = c.position.x - lastX
+                            if (kotlin.math.abs(dx) >= step) {
+                                val n = (dx / step).toInt()
+                                actions.moveCursor(n)
+                                lastX += n * step
+                                moved = true
+                                if (state.settings.haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            c.consume()
+                        }
+                        state.preview = null
+                        scope.launch { scale.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessMedium)) }
+                        return@awaitEachGesture
+                    }
+
+                    val first = withTimeoutOrNull(state.settings.longPressMs.toLong()) { waitForUpOrCancellation() ?: CANCELLED }
                     when {
                         first == null -> { // pulsación larga
                             when {
@@ -434,15 +484,27 @@ private fun GlassKey(spec: KeySpec, state: KbState, actions: KeyActions, ink: Co
         contentAlignment = Alignment.Center,
     ) {
         when (spec.action) {
-            is KeyAction.Text -> Text(
-                label,
-                color = ink,
-                fontSize = if (label.length > 1) 16.sp else 22.sp,
-            )
+            is KeyAction.Text -> {
+                Text(
+                    label,
+                    color = ink,
+                    fontSize = (if (label.length > 1) 16f else 22f).times(s.fontScale).sp,
+                )
+                if (spec.hint != null) {
+                    Text(
+                        spec.hint,
+                        color = ink.copy(alpha = 0.55f),
+                        fontSize = 10.sp,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp),
+                    )
+                }
+            }
+            KeyAction.Language -> GlobeIcon(ink)
+            KeyAction.Gap -> Unit
             KeyAction.Shift -> ShiftIcon(ink, filled = state.shift != ShiftMode.Off, locked = state.shift == ShiftMode.Lock)
             KeyAction.Delete -> DeleteIcon(ink)
             KeyAction.Enter -> EnterIcon(Color.White)
-            KeyAction.Space -> Text("Cristal", color = ink.copy(alpha = 0.6f), fontSize = 14.sp)
+            KeyAction.Space -> Text(spec.label, color = ink.copy(alpha = 0.6f), fontSize = 14.sp, maxLines = 1)
             KeyAction.Emoji -> Icon(Icons.Filled.Face, contentDescription = "Emojis", tint = ink)
             is KeyAction.Switch -> Text(label, color = ink, fontSize = 15.sp)
         }
@@ -540,7 +602,7 @@ private fun EmojiPanel(state: KbState, actions: KeyActions, ink: Color) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             val abc = KeySpec("ABC", KeyAction.Switch(Layer.Abc), 1.5f)
-            val space = KeySpec("espacio", KeyAction.Space, 5f)
+            val space = KeySpec(state.settings.layout.spaceLabel, KeyAction.Space, 5f)
             val del = KeySpec("borrar", KeyAction.Delete, 1.5f)
             listOf(abc, space, del).forEach {
                 GlassKey(it, state, actions, ink, Modifier.weight(it.weight).height(44.dp))

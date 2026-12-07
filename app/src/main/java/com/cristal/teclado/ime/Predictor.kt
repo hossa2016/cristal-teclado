@@ -11,16 +11,16 @@ import java.text.Normalizer
  * - sugiere la siguiente palabra con lo que la persona suele escribir,
  * - aprende palabras y pares de palabras nuevas.
  */
-class Predictor(private val context: Context) {
+class Predictor(private val context: Context, val lang: String) {
     private val base = HashMap<String, Int>()
     private val user = HashMap<String, Int>()
     private val bigrams = HashMap<String, HashMap<String, Int>>()
-    private val userFile = File(context.filesDir, "aprendizaje.tsv")
+    private val userFile = File(context.filesDir, "aprendizaje_$lang.tsv")
     private var dirty = false
 
     init {
         runCatching {
-            val words = context.assets.open("dict_es.txt").bufferedReader().useLines { lines ->
+            val words = context.assets.open("dict_$lang.txt").bufferedReader().useLines { lines ->
                 lines.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toList()
             }
             words.forEachIndexed { i, w -> base.putIfAbsent(w, words.size - i) }
@@ -61,9 +61,13 @@ class Predictor(private val context: Context) {
         }
         val prev = lastWord(before)
         bigrams[prev]?.entries?.sortedByDescending { it.value }?.take(3)?.forEach { out += it.key }
-        NEXT[prev]?.forEach { out += it }
         val start = before.isBlank() || before.trimEnd().lastOrNull() in setOf('.', '!', '?', '\n')
-        (if (start) STARTERS else COMMON).forEach { out += it }
+        if (lang == "es") {
+            NEXT[prev]?.forEach { out += it }
+            (if (start) STARTERS else COMMON).forEach { out += it }
+        } else if (lang == "en") {
+            (if (start) EN_STARTERS else EN_COMMON).forEach { out += it }
+        }
         val list = out.take(3)
         return if (capitalize) list.map(::cap) else list
     }
@@ -118,6 +122,13 @@ class Predictor(private val context: Context) {
         }
     }
 
+    fun clearLearned() {
+        user.clear()
+        bigrams.clear()
+        userFile.delete()
+        dirty = false
+    }
+
     private fun loadUser() {
         if (!userFile.exists()) return
         runCatching {
@@ -168,6 +179,8 @@ class Predictor(private val context: Context) {
             return d + (a.length - i) + (b.length - j) <= 1
         }
 
+        private val EN_STARTERS = listOf("I", "the", "hi", "thanks", "yes", "ok")
+        private val EN_COMMON = listOf("the", "to", "and", "a", "of", "you")
         private val STARTERS = listOf("hola", "sí", "gracias", "no", "bueno", "ya")
         private val COMMON = listOf("que", "de", "y", "a", "en", "no")
         private val NEXT = mapOf(

@@ -1,6 +1,5 @@
 package com.cristal.teclado
 
-import android.content.Context
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
@@ -25,111 +24,17 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 
-/** Un fondo de colores sobre el que flota el cristal. */
-data class Preset(
-    val name: String,
-    val base: List<Color>,
-    val blobs: List<Color>,
-    val light: Boolean,
-)
-
-val PRESETS = listOf(
-    Preset(
-        "Aurora",
-        listOf(Color(0xFF2A1260), Color(0xFF0B2A5C)),
-        listOf(Color(0xFFFF4FA3), Color(0xFF3D7BFF), Color(0xFF00D6B4), Color(0xFFFFB13D)),
-        light = false,
-    ),
-    Preset(
-        "Ocaso",
-        listOf(Color(0xFFFF9A5A), Color(0xFF5B1D6E)),
-        listOf(Color(0xFFFFD36B), Color(0xFFFF5E62), Color(0xFFC2357A), Color(0xFFFF9A5A)),
-        light = false,
-    ),
-    Preset(
-        "Océano",
-        listOf(Color(0xFF0A4B7A), Color(0xFF04142E)),
-        listOf(Color(0xFF5FF2FF), Color(0xFF1F6BFF), Color(0xFF00B39B), Color(0xFF7A5CFF)),
-        light = false,
-    ),
-    Preset(
-        "Noche",
-        listOf(Color(0xFF0C0A1F), Color(0xFF05040D)),
-        listOf(Color(0xFF7A5CFF), Color(0xFFFF3FB4), Color(0xFF2AD1FF), Color(0xFF3D2A8C)),
-        light = false,
-    ),
-    Preset(
-        "Menta",
-        listOf(Color(0xFFE8FFF4), Color(0xFFC9D8FF)),
-        listOf(Color(0xFFFFFFFF), Color(0xFFA6F4D0), Color(0xFFB9C8FF), Color(0xFFFFE3F1)),
-        light = true,
-    ),
-)
-
-/** Todo lo que la persona puede ajustar del cristal. */
-data class GlassSettings(
-    val preset: Int = 0,
-    val blur: Float = 22f,       // dp
-    val alpha: Float = 0.18f,    // opacidad de las teclas
-    val wave: Float = 14f,       // px de ondulación (refracción)
-    val bright: Float = 1.1f,
-    val light: Boolean = false,
-    val haptics: Boolean = true,
-) {
-    val presetOrDefault: Preset get() = PRESETS.getOrElse(preset) { PRESETS[0] }
-}
-
-fun inkOf(s: GlassSettings): Color = if (s.light) Color(0xFF141820) else Color.White
-
-object SettingsStore {
-    private const val NAME = "cristal"
-
-    fun load(context: Context): GlassSettings {
-        val p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
-        val d = GlassSettings()
-        return GlassSettings(
-            preset = p.getInt("preset", d.preset),
-            blur = p.getFloat("blur", d.blur),
-            alpha = p.getFloat("alpha", d.alpha),
-            wave = p.getFloat("wave", d.wave),
-            bright = p.getFloat("bright", d.bright),
-            light = p.getBoolean("light", d.light),
-            haptics = p.getBoolean("haptics", d.haptics),
-        )
-    }
-
-    fun save(context: Context, s: GlassSettings) {
-        context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
-            .putInt("preset", s.preset)
-            .putFloat("blur", s.blur)
-            .putFloat("alpha", s.alpha)
-            .putFloat("wave", s.wave)
-            .putFloat("bright", s.bright)
-            .putBoolean("light", s.light)
-            .putBoolean("haptics", s.haptics)
-            .apply()
-    }
-
-    fun loadRecents(context: Context): List<String> =
-        context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
-            .getString("recents", "")!!.split(' ').filter { it.isNotBlank() }
-
-    fun saveRecents(context: Context, list: List<String>) {
-        context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
-            .putString("recents", list.joinToString(" ")).apply()
-    }
-}
-
 /**
  * Fondo vivo: manchas de color que se mueven despacio, desenfocadas (Android 12+)
  * y onduladas con un shader AGSL (Android 13+). Las teclas de cristal van encima.
  */
 @Composable
-fun GlassBackground(settings: GlassSettings, modifier: Modifier = Modifier) {
-    val preset = settings.presetOrDefault
+fun GlassBackground(settings: KbSettings, modifier: Modifier = Modifier) {
+    val preset = settings.preset
     var time by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        val start = withFrameMillis { it }
+    LaunchedEffect(settings.animateBg) {
+        if (!settings.animateBg) return@LaunchedEffect
+        val start = withFrameMillis { it } - (time * 1000).toLong()
         while (true) {
             withFrameMillis { time = (it - start) / 1000f }
         }
@@ -138,7 +43,7 @@ fun GlassBackground(settings: GlassSettings, modifier: Modifier = Modifier) {
 
     Canvas(
         modifier.graphicsLayer {
-            if (Build.VERSION.SDK_INT >= 31) {
+            if (Build.VERSION.SDK_INT >= 31 && settings.glassEffects) {
                 renderEffect = Effects31.make(
                     size = size,
                     time = time,

@@ -2,6 +2,7 @@ package com.cristal.teclado.ime
 
 import android.content.Intent
 import android.hardware.Sensor
+import android.media.AudioManager
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
@@ -41,18 +42,22 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
     private val state = KbState()
-    private lateinit var predictor: Predictor
+    private val predictors = HashMap<String, Predictor>()
+    private val predictor: Predictor
+        get() = state.settings.currentLayout.let { lang -> predictors.getOrPut(lang) { Predictor(this, lang) } }
+    private var audio: AudioManager? = null
     private var sensorManager: SensorManager? = null
     private var lastShiftTap = 0L
     private var lastSpaceTime = 0L
     private var autoSpace = false
     private var privateField = false
+    private var seenClear = -1L
 
     override fun onCreate() {
         super.onCreate()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        predictor = Predictor(this)
+        audio = getSystemService(AUDIO_SERVICE) as? AudioManager
         state.settings = SettingsStore.load(this)
         state.recents = SettingsStore.loadRecents(this)
         sensorManager = getSystemService(SENSOR_SERVICE) as? SensorManager
@@ -75,6 +80,12 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         state.settings = SettingsStore.load(this)
+        val cleared = SettingsStore.clearedAt(this)
+        if (seenClear != -1L && cleared != seenClear) {
+            predictors.values.forEach { it.clearLearned() }
+            predictors.clear()
+        }
+        seenClear = cleared
         state.panel = Panel.Keys
         state.toolbar = false
         state.preview = null
@@ -82,7 +93,9 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         state.layer = when (cls) {
-            InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_DATETIME -> Layer.Num
+            InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE ->
+                if (state.settings.numberPad) Layer.Pad else Layer.Num
+            InputType.TYPE_CLASS_DATETIME -> Layer.Num
             else -> Layer.Abc
         }
         // En contraseñas no sugerimos ni aprendemos nada.
@@ -106,11 +119,11 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
         super.onFinishInputView(finishingInput)
         sensorManager?.unregisterListener(this)
         state.preview = null
-        predictor.save()
+        predictors.values.forEach { it.save() }
     }
 
     override fun onDestroy() {
-        predictor.save()
+        predictors.values.forEach { it.save() }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
     }
@@ -138,12 +151,13 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
         if (state.shift == ShiftMode.Lock) return
         val ic = ic() ?: return
         val ei = currentInputEditorInfo ?: return
-        val caps = ei.inputType != InputType.TYPE_NULL && ic.getCursorCapsMode(ei.inputType) != 0
+        val caps = state.settings.autoCaps && ei.inputType != InputType.TYPE_NULL &&
+            ic.getCursorCapsMode(ei.inputType) != 0
         state.shift = if (caps) ShiftMode.Once else ShiftMode.Off
     }
 
     private fun updateSuggestions() {
-        state.suggestions = if (privateField) emptyList()
+        state.suggestions = if (privateField || !state.settings.suggestions) emptyList()
         else predictor.suggest(before(), state.shift != ShiftMode.Off)
     }
 
@@ -170,7 +184,7 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
         val now = SystemClock.uptimeMillis()
         val b = before(3)
         // Doble espacio = punto y espacio.
-        if (now - lastSpaceTime < 450 && b.length >= 2 && b.last() == ' ' && b[b.length - 2].isLetterOrDigit()) {
+        if (state.settings.doubleSpace && now - lastSpaceTime < 450 && b.length >= 2 && b.last() == ' ' && b[b.length - 2].isLetterOrDigit()) {
             ic.deleteSurroundingText(1, 0)
             ic.commitText(". ", 1)
             lastSpaceTime = 0
@@ -181,12 +195,12 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
         ic.beginBatchEdit()
         if (word.isNotEmpty() && !privateField) {
             val prev = previousWord(word)
-            val fix = predictor.correction(word)
+            val fix = if (state.settings.autocorrect) predictor.correction(word) else null
             if (fix != null) {
                 ic.deleteSurroundingText(word.length, 0)
                 ic.commitText(fix, 1)
             }
-            predictor.learn(prev, fix ?: word)
+            if (state.settings.learn) predictor.learn(prev, fix ?: word)
         }
         ic.commitText(" ", 1)
         ic.endBatchEdit()
@@ -201,7 +215,7 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
         if (cur.isNotEmpty()) ic.deleteSurroundingText(cur.length, 0)
         ic.commitText("$word ", 1)
         ic.endBatchEdit()
-        if (!privateField) predictor.learn(previousWord(cur), word)
+        if (!privateField && state.settings.learn) predictor.learn(previousWord(cur), word)
         autoSpace = true
     }
 
@@ -267,6 +281,32 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
 
     override fun showPicker() {
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+    }
+
+    override fun nextLayout() {
+        val s = state.settings
+        val i = s.layouts.indexOf(s.currentLayout)
+        val next = s.layouts[(i + 1).mod(s.layouts.size)]
+        val n = s.copy(currentLayout = next)
+        state.settings = n
+        SettingsStore.save(this, n)
+        updateSuggestions()
+    }
+
+    override fun moveCursor(steps: Int) {
+        val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        repeat(kotlin.math.abs(steps)) { sendDownUpKeyEvents(code) }
+    }
+
+    override fun click(action: KeyAction) {
+        if (!state.settings.sound) return
+        val fx = when (action) {
+            KeyAction.Delete -> AudioManager.FX_KEYPRESS_DELETE
+            KeyAction.Space -> AudioManager.FX_KEYPRESS_SPACEBAR
+            KeyAction.Enter -> AudioManager.FX_KEYPRESS_RETURN
+            else -> AudioManager.FX_KEYPRESS_STANDARD
+        }
+        audio?.playSoundEffect(fx, 0.6f)
     }
 
     /* ---------------- luz que sigue la inclinación del teléfono ---------------- */
