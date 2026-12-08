@@ -44,7 +44,7 @@ private val ACCENTS = mapOf(
 // Símbolos por posición, como en Gboard: no dependen del idioma.
 private const val TOP_DIGITS = "1234567890"
 private const val TOP_SYMBOLS = "%\\|=[]<>{}"
-private const val MID_SYMBOLS = "@#$_&-+()/"
+private const val MID_SYMBOLS = "@#\$_&-+()/"
 private const val LOW_SYMBOLS = "*\"':;!?"
 
 private fun letter(c: String, hint: String?): KeySpec {
