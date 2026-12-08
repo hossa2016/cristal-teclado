@@ -134,7 +134,7 @@ data class KbSettings(
         }
     val light: Boolean get() = preset.light
     val layout: KeyboardLayout get() = layoutById(currentLayout)
-    val keyHeightDp: Int get() = when (heightLevel) { 0 -> 42; 2 -> 54; else -> 48 }
+    val keyHeightDp: Int get() = when (heightLevel) { 0 -> 36; 2 -> 48; else -> 42 }
 }
 
 data class KeyStyle(val id: String, val name: String, val description: String)

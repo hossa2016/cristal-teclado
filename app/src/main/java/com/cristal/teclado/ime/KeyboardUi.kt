@@ -297,7 +297,7 @@ private fun KeyRows(state: KbState, actions: KeyActions, ink: Color) {
     val keyH = s.keyHeightDp
     val rows = keyRows(state.layer, s)
     val hasNumberRow = state.layer == Layer.Abc && s.numberRow
-    Column(verticalArrangement = Arrangement.spacedBy(if (s.heightLevel == 0) 7.dp else 9.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (s.heightLevel == 0) 6.dp else 8.dp)) {
         rows.forEachIndexed { r, row ->
             val h = if (hasNumberRow && r == 0) keyH - 8 else if (state.layer == Layer.Pad) keyH + 6 else keyH
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
