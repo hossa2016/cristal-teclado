@@ -104,6 +104,9 @@ data class KbSettings(
     val haptics: Boolean = true,
     val sound: Boolean = false,
     val heightLevel: Int = 1,
+    val keyStyle: String = "cristal",
+    val mode: String = "normal",
+    val accent: Int = 0,
     val keyBorders: Boolean = true,
     val glassEffects: Boolean = true,
     val animateBg: Boolean = true,
@@ -134,6 +137,28 @@ data class KbSettings(
     val keyHeightDp: Int get() = when (heightLevel) { 0 -> 42; 2 -> 54; else -> 48 }
 }
 
+data class KeyStyle(val id: String, val name: String, val description: String)
+
+val KEY_STYLES = listOf(
+    KeyStyle("cristal", "Cristal", "Translúcidas con brillo y reflejos"),
+    KeyStyle("plano", "Plano", "Teclas sólidas, sin efectos"),
+    KeyStyle("contorno", "Contorno", "Solo el borde de cada tecla"),
+    KeyStyle("burbuja", "Burbuja", "Teclas redondas de vidrio"),
+    KeyStyle("relieve", "Relieve", "Teclas con volumen, estilo mecánico"),
+    KeyStyle("minimal", "Minimal", "Solo las letras, sin teclas"),
+)
+
+val ACCENT_COLORS = listOf(
+    "Azul" to Color(0xFF3C78FF),
+    "Verde" to Color(0xFF22A06B),
+    "Morado" to Color(0xFF8B5CF6),
+    "Rosa" to Color(0xFFE5488A),
+    "Naranja" to Color(0xFFF2762E),
+    "Grafito" to Color(0xFF5B606B),
+)
+
+fun accentOf(s: KbSettings): Color = ACCENT_COLORS.getOrElse(s.accent) { ACCENT_COLORS[0] }.second
+
 fun inkOf(s: KbSettings): Color = if (s.light) Color(0xFF15171C) else Color.White
 
 object SettingsStore {
@@ -161,6 +186,9 @@ object SettingsStore {
             haptics = p.getBoolean("haptics", d.haptics),
             sound = p.getBoolean("sound", d.sound),
             heightLevel = p.getInt("heightLevel", d.heightLevel),
+            keyStyle = p.getString("keyStyle", d.keyStyle)!!,
+            mode = p.getString("mode", d.mode)!!,
+            accent = p.getInt("accent", d.accent),
             keyBorders = p.getBoolean("keyBorders", d.keyBorders),
             glassEffects = p.getBoolean("glassEffects", d.glassEffects),
             animateBg = p.getBoolean("animateBg", d.animateBg),
@@ -194,6 +222,9 @@ object SettingsStore {
             .putBoolean("haptics", s.haptics)
             .putBoolean("sound", s.sound)
             .putInt("heightLevel", s.heightLevel)
+            .putString("keyStyle", s.keyStyle)
+            .putString("mode", s.mode)
+            .putInt("accent", s.accent)
             .putBoolean("keyBorders", s.keyBorders)
             .putBoolean("glassEffects", s.glassEffects)
             .putBoolean("animateBg", s.animateBg)

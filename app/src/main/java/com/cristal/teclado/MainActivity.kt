@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
@@ -45,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,6 +54,17 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.geometry.Offset
+import com.cristal.teclado.ime.KbState
+import com.cristal.teclado.ime.KeyAction
+import com.cristal.teclado.ime.KeyActions
+import com.cristal.teclado.ime.KeyboardRoot
+import com.cristal.teclado.ime.Predictor
+import com.cristal.teclado.ime.ShiftMode
+import kotlin.math.sin
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class Screen(val title: String) {
     Home("Cristal"),
+    Design("Diseño del teclado"),
     Languages("Idiomas y teclados"),
     Preferences("Preferencias"),
     Correction("Corrección de texto"),
@@ -146,13 +160,15 @@ fun SettingsApp() {
                 }
                 Column(
                     Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .weight(1f)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     when (screen) {
                         Screen.Home -> HomeScreen(s, ink, enabled, selected) { screen = it }
+                        Screen.Design -> DesignScreen(s, ink, update)
                         Screen.Languages -> LanguagesScreen(s, ink, update)
                         Screen.Preferences -> PreferencesScreen(s, ink, update)
                         Screen.Correction -> CorrectionScreen(s, ink, update)
@@ -160,6 +176,9 @@ fun SettingsApp() {
                         Screen.About -> AboutScreen(s, ink)
                     }
                     Spacer(Modifier.height(24.dp))
+                }
+                if (screen != Screen.Home && screen != Screen.About && screen != Screen.Correction) {
+                    LivePreview(s, update)
                 }
             }
         }
@@ -183,6 +202,9 @@ private fun HomeScreen(s: KbSettings, ink: Color, enabled: Boolean, selected: Bo
         }
     }
     Card(s, padded = false) {
+        NavRow(Icons.Filled.Create, "Diseño del teclado",
+            "${(KEY_STYLES.firstOrNull { it.id == s.keyStyle } ?: KEY_STYLES[0]).name} · ${ACCENT_COLORS.getOrElse(s.accent) { ACCENT_COLORS[0] }.first}",
+            ink) { go(Screen.Design) }
         NavRow(Icons.AutoMirrored.Filled.List, "Idiomas y teclados",
             s.layouts.joinToString(", ") { layoutById(it).name }, ink) { go(Screen.Languages) }
         NavRow(Icons.Filled.Settings, "Preferencias", "Fila de números, altura, sonido, vibración", ink) { go(Screen.Preferences) }
@@ -191,6 +213,171 @@ private fun HomeScreen(s: KbSettings, ink: Color, enabled: Boolean, selected: Bo
         NavRow(Icons.Filled.Info, "Acerca de", "Versión y privacidad", ink) { go(Screen.About) }
     }
     TestField(s, ink)
+}
+
+@Composable
+private fun DesignScreen(s: KbSettings, ink: Color, update: (KbSettings) -> Unit) {
+    Section("Estilo de las teclas", s, ink) {
+        KEY_STYLES.forEach { st ->
+            val on = st.id == s.keyStyle
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                    .clickable { update(s.copy(keyStyle = st.id)) }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StyleSample(st.id, s, ink)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(st.name, color = ink, fontSize = 16.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(st.description, color = ink.copy(alpha = 0.65f), fontSize = 13.sp)
+                }
+                RadioButton(selected = on, onClick = { update(s.copy(keyStyle = st.id)) })
+            }
+        }
+    }
+    Section("Color de acento", s, ink) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ACCENT_COLORS.forEachIndexed { i, (name, c) ->
+                val on = i == s.accent
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape).background(c)
+                            .border(if (on) 3.dp else 0.dp, ink, CircleShape)
+                            .clickable { update(s.copy(accent = i)) },
+                        contentAlignment = Alignment.Center,
+                    ) { if (on) Text("✓", color = Color.White, fontWeight = FontWeight.Bold) }
+                    Text(name, color = ink.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+    Section("Modo", s, ink) {
+        val modes = listOf("normal", "left", "right")
+        ChoiceRow("Posición del teclado", listOf("Normal", "Una mano izq.", "Una mano der."),
+            modes.indexOf(s.mode).coerceAtLeast(0), ink) { update(s.copy(mode = modes[it])) }
+        Text("También puedes activar el modo una mano desde el menú del teclado.", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+    }
+    Section("Forma", s, ink) {
+        SliderRow("Esquinas", s.corner, 4f..22f, "${s.corner.toInt()}", ink) { update(s.copy(corner = it)) }
+        SwitchRow("Bordes de las teclas", null, s.keyBorders, ink) { update(s.copy(keyBorders = it)) }
+        ChoiceRow("Altura del teclado", listOf("Baja", "Normal", "Alta"), s.heightLevel, ink) { update(s.copy(heightLevel = it)) }
+    }
+}
+
+/** Tres teclas pequeñas dibujadas con el estilo, para elegir a simple vista. */
+@Composable
+private fun StyleSample(style: String, s: KbSettings, ink: Color) {
+    val light = s.light
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp))
+            .background(Brush.linearGradient(s.preset.base))
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf("a", "b", "c").forEach { l ->
+            val shape = if (style == "burbuja") CircleShape else RoundedCornerShape(5.dp)
+            val solid = if (light) Color.White else Color(0xFF353840)
+            val m = when (style) {
+                "plano" -> Modifier.clip(shape).background(solid)
+                "relieve" -> Modifier.clip(shape).background(solid).border(
+                    width = 0.dp, color = Color.Transparent, shape = shape,
+                )
+                "contorno" -> Modifier.clip(shape).border(1.dp, ink.copy(alpha = 0.5f), shape)
+                "minimal" -> Modifier
+                else -> Modifier.clip(shape)
+                    .background(Color.White.copy(alpha = if (light) 0.6f else 0.18f))
+                    .border(1.dp, Color.White.copy(alpha = 0.6f), shape)
+            }
+            Box(Modifier.size(24.dp).then(m), contentAlignment = Alignment.Center) {
+                Text(l, color = ink, fontSize = 12.sp)
+                if (style == "relieve") {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.25f)))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Vista previa en vivo: el teclado real, abajo como en el teléfono, con un campo
+ * donde se ve lo que escribes. Cambia al instante con cada ajuste.
+ */
+@Composable
+private fun LivePreview(s: KbSettings, update: (KbSettings) -> Unit) {
+    val ctx = LocalContext.current
+    val state = remember { KbState() }
+    var typed by remember { mutableStateOf("") }
+    val current by rememberUpdatedState(s)
+    val predictorNow = remember(s.currentLayout) { Predictor(ctx, s.currentLayout) }
+    val predictorState = rememberUpdatedState(predictorNow)
+    SideEffect { state.settings = s }
+
+    fun refresh() {
+        if (state.shift != ShiftMode.Lock) {
+            val start = typed.isEmpty() || typed.trimEnd().lastOrNull() in setOf('.', '!', '?')
+            state.shift = if (current.autoCaps && start && (typed.isEmpty() || typed.endsWith(" "))) ShiftMode.Once else ShiftMode.Off
+        }
+        state.suggestions = if (current.suggestions) predictorState.value.suggest(typed, state.shift != ShiftMode.Off) else emptyList()
+    }
+    LaunchedEffect(s.currentLayout, s.suggestions, s.autoCaps) { refresh() }
+    LaunchedEffect(Unit) {
+        // La luz se pasea despacio para que se vea el reflejo del cristal.
+        while (true) {
+            withFrameMillis { t ->
+                val w = state.rootSize.width.toFloat()
+                if (w > 0f) state.light.value = Offset(w * (0.5f + 0.4f * sin(t / 2200f)), state.rootSize.height * 0.35f)
+            }
+        }
+    }
+    val actions = remember {
+        object : KeyActions {
+            override fun onText(text: String) { typed += text; if (state.shift == ShiftMode.Once) state.shift = ShiftMode.Off; refresh() }
+            override fun onDelete() { typed = typed.dropLast(1); refresh() }
+            override fun onEnter() { typed = ""; refresh() }
+            override fun onSpace() { typed += " "; refresh() }
+            override fun onShift() {
+                state.shift = if (state.shift == ShiftMode.Off) ShiftMode.Once else ShiftMode.Off
+                state.suggestions = predictorState.value.suggest(typed, state.shift != ShiftMode.Off)
+            }
+            override fun onSuggestion(word: String) {
+                typed = typed.replace(Predictor.WORD_END, "") + word + " "
+                refresh()
+            }
+            override fun onEmoji(emoji: String) { typed += emoji }
+            override fun openSettings() = Unit
+            override fun hideKeyboard() = Unit
+            override fun showPicker() = Unit
+            override fun nextLayout() {
+                val c = current
+                val next = c.layouts[(c.layouts.indexOf(c.currentLayout) + 1).mod(c.layouts.size)]
+                update(c.copy(currentLayout = next))
+            }
+            override fun moveCursor(steps: Int) = Unit
+            override fun setMode(mode: String) = update(current.copy(mode = mode))
+            override fun click(action: KeyAction) = Unit
+        }
+    }
+    val ink = inkOf(s)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (s.light) Color.White.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.10f))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (typed.isEmpty()) "Vista previa: escribe para probar" else typed,
+                color = if (typed.isEmpty()) ink.copy(alpha = 0.55f) else ink,
+                fontSize = 15.sp,
+                maxLines = 2,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        KeyboardRoot(state, actions, systemInsets = false)
+    }
 }
 
 @Composable
@@ -237,9 +424,7 @@ private fun PreferencesScreen(s: KbSettings, ink: Color, update: (KbSettings) ->
         SwitchRow("Mover el cursor con la barra espaciadora", "Desliza el dedo sobre el espacio", s.spaceCursor, ink) { update(s.copy(spaceCursor = it)) }
     }
     Section("Tamaño", s, ink) {
-        ChoiceRow("Altura del teclado", listOf("Baja", "Normal", "Alta"), s.heightLevel, ink) { update(s.copy(heightLevel = it)) }
         SliderRow("Tamaño de letra", s.fontScale, 0.85f..1.25f, "${(s.fontScale * 100).toInt()}%", ink) { update(s.copy(fontScale = it)) }
-        SliderRow("Esquinas", s.corner, 4f..22f, "${s.corner.toInt()}", ink) { update(s.copy(corner = it)) }
     }
     Section("Al pulsar", s, ink) {
         SwitchRow("Vista previa", "Burbuja con la letra al tocar", s.popup, ink) { update(s.copy(popup = it)) }
@@ -283,7 +468,6 @@ private fun ThemeScreen(s: KbSettings, ink: Color, update: (KbSettings) -> Unit)
     }
     Section("Cristal", s, ink) {
         SwitchRow("Efecto cristal", "Brillos, reflejos y ondas al tocar", s.glassEffects, ink) { update(s.copy(glassEffects = it)) }
-        SwitchRow("Bordes de las teclas", null, s.keyBorders, ink) { update(s.copy(keyBorders = it)) }
         SwitchRow("Fondo animado", "Apágalo para ahorrar batería", s.animateBg, ink) { update(s.copy(animateBg = it)) }
         SliderRow("Desenfoque", s.blur, 0f..40f, "${s.blur.toInt()}", ink) { update(s.copy(blur = it)) }
         SliderRow("Transparencia", s.alpha, 0.04f..0.45f, "${(s.alpha * 100).toInt()}", ink) { update(s.copy(alpha = it)) }
@@ -294,13 +478,12 @@ private fun ThemeScreen(s: KbSettings, ink: Color, update: (KbSettings) -> Unit)
             color = ink.copy(alpha = 0.6f), fontSize = 13.sp,
         )
     }
-    TestField(s, ink)
 }
 
 @Composable
 private fun AboutScreen(s: KbSettings, ink: Color) {
     Card(s) {
-        Text("Cristal 0.2.0", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text("Cristal 0.3.0", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Text(
             "Todo lo que escribes se procesa en tu teléfono. El teclado no tiene permiso de Internet y no envía nada.",
             color = ink.copy(alpha = 0.8f), fontSize = 14.sp,

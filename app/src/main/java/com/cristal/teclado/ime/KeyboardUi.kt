@@ -80,6 +80,9 @@ import androidx.compose.ui.unit.sp
 import com.cristal.teclado.GlassBackground
 import com.cristal.teclado.KbSettings
 import com.cristal.teclado.inkOf
+import com.cristal.teclado.accentOf
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -97,6 +100,7 @@ interface KeyActions {
     fun showPicker()
     fun nextLayout()
     fun moveCursor(steps: Int)
+    fun setMode(mode: String)
     fun click(action: KeyAction)
 }
 
@@ -123,10 +127,8 @@ data class KeyPreview(
 )
 
 private val CANCELLED = Any()
-private val ACCENT = Color(0xFF3C78FF)
-
 @Composable
-fun KeyboardRoot(state: KbState, actions: KeyActions) {
+fun KeyboardRoot(state: KbState, actions: KeyActions, systemInsets: Boolean = true) {
     val s = state.settings
     val ink = inkOf(s)
     Box(
@@ -151,17 +153,50 @@ fun KeyboardRoot(state: KbState, actions: KeyActions) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .then(if (systemInsets) Modifier.navigationBarsPadding() else Modifier)
                 .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp)
         ) {
             TopBar(state, actions, ink)
             Spacer(Modifier.height(6.dp))
-            when (state.panel) {
-                Panel.Keys -> KeyRows(state, actions, ink)
-                Panel.Emoji -> EmojiPanel(state, actions, ink)
+            val mode = s.mode
+            if (mode == "left" || mode == "right") {
+                // Modo una mano: el teclado se encoge hacia un lado.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (mode == "right") OneHandSide(state, actions, ink, toLeft = true)
+                    Box(Modifier.weight(1f)) { KeysOrPanel(state, actions, ink) }
+                    if (mode == "left") OneHandSide(state, actions, ink, toLeft = false)
+                }
+            } else {
+                KeysOrPanel(state, actions, ink)
             }
         }
         PreviewOverlay(state, ink)
+    }
+}
+
+@Composable
+private fun KeysOrPanel(state: KbState, actions: KeyActions, ink: Color) {
+    when (state.panel) {
+        Panel.Keys -> KeyRows(state, actions, ink)
+        Panel.Emoji -> EmojiPanel(state, actions, ink)
+    }
+}
+
+@Composable
+private fun OneHandSide(state: KbState, actions: KeyActions, ink: Color, toLeft: Boolean) {
+    Column(
+        Modifier.width(56.dp).padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BarButton({ actions.setMode("normal") }) { ExpandIcon(ink) }
+        BarButton({ actions.setMode(if (toLeft) "left" else "right") }) {
+            Icon(
+                if (toLeft) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = if (toLeft) "Mover a la izquierda" else "Mover a la derecha",
+                tint = ink,
+            )
+        }
     }
 }
 
@@ -185,6 +220,8 @@ private fun TopBar(state: KbState, actions: KeyActions, ink: Color) {
                 BarButton({ actions.openSettings() }) {
                     Icon(Icons.Filled.Settings, contentDescription = "Temas y ajustes", tint = ink)
                 }
+                BarButton({ actions.setMode(if (state.settings.mode == "normal") "right" else "normal") },
+                    active = state.settings.mode != "normal") { OneHandIcon(ink) }
                 BarButton({ actions.showPicker() }) { GlobeIcon(ink) }
                 BarButton({ actions.hideKeyboard() }) {
                     Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Ocultar teclado", tint = ink)
@@ -283,7 +320,37 @@ private fun displayLabel(spec: KeySpec, state: KbState): String {
     } else spec.label
 }
 
-/** Pinta una superficie de cristal: relleno translúcido, brillo superior, reflejo móvil y borde de luz. */
+/** Pinta la tecla según el estilo elegido. */
+private fun Modifier.keySurface(
+    style: String,
+    shape: Shape,
+    fill: Color,
+    light: State<Offset>,
+    origin: State<Offset>,
+    effects: Boolean,
+    borders: Boolean,
+    ink: Color,
+    accentKey: Boolean,
+): Modifier = when (style) {
+    "plano" -> this.clip(shape).background(fill)
+    "contorno" -> this.clip(shape)
+        .background(if (accentKey) fill else Color.Transparent)
+        .border(1.4.dp, if (accentKey) fill else ink.copy(alpha = 0.45f), shape)
+    "relieve" -> this
+        .shadow(3.dp, shape, clip = false)
+        .clip(shape)
+        .drawBehind {
+            val edge = 3.dp.toPx()
+            drawRect(Color.Black.copy(alpha = 0.35f))
+            drawRect(fill)
+            drawRect(Color.Black.copy(alpha = 0.22f), topLeft = Offset(0f, size.height - edge), size = androidx.compose.ui.geometry.Size(size.width, edge))
+            drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.18f), 0.35f to Color.Transparent))
+        }
+    "minimal" -> if (accentKey) this.clip(shape).background(fill) else this
+    else -> this.glass(shape, fill, light, origin, effects, borders) // cristal y burbuja
+}
+
+/** Superficie de cristal: relleno translúcido, brillo superior, reflejo móvil y borde de luz. */
 private fun Modifier.glass(
     shape: Shape,
     fill: Color,
@@ -336,12 +403,20 @@ private fun GlassKey(spec: KeySpec, state: KbState, actions: KeyActions, ink: Co
     val currentLabel by rememberUpdatedState(label)
     val currentSpec by rememberUpdatedState(spec)
     val s = state.settings
-    val shape = RoundedCornerShape(s.corner.dp)
+    val style = s.keyStyle
+    val accent = accentOf(s)
+    val shape = if (style == "burbuja") RoundedCornerShape(50) else RoundedCornerShape(s.corner.dp)
 
     val isFn = spec.action is KeyAction.Shift || spec.action is KeyAction.Delete ||
         spec.action is KeyAction.Switch || spec.action is KeyAction.Emoji || spec.action is KeyAction.Language
     val fill = when {
-        spec.action is KeyAction.Enter -> ACCENT.copy(alpha = 0.8f)
+        spec.action is KeyAction.Enter -> accent.copy(alpha = if (style == "plano" || style == "relieve") 1f else 0.85f)
+        style == "plano" || style == "relieve" -> when {
+            s.light && isFn -> Color(0xFFD3D7DE)
+            s.light -> Color.White
+            isFn -> Color(0xFF26292F)
+            else -> Color(0xFF353840)
+        }
         s.light -> Color.White.copy(alpha = (s.alpha + if (isFn) 0.18f else 0.38f).coerceAtMost(0.95f))
         else -> Color.White.copy(alpha = if (isFn) s.alpha * 0.55f else s.alpha)
     }
@@ -374,11 +449,11 @@ private fun GlassKey(spec: KeySpec, state: KbState, actions: KeyActions, ink: Co
                 scaleX = scale.value
                 scaleY = scale.value
             }
-            .glass(shape, fill, state.light, origin, s.glassEffects, s.keyBorders)
+            .keySurface(style, shape, fill, state.light, origin, s.glassEffects, s.keyBorders, ink, spec.action is KeyAction.Enter)
             .drawWithContent {
                 drawContent()
                 val p = ripple.value
-                if (p < 1f && state.settings.glassEffects) {
+                if (p < 1f && state.settings.glassEffects && (style == "cristal" || style == "burbuja")) {
                     drawCircle(
                         Color.White.copy(alpha = 0.55f * (1f - p)),
                         radius = size.maxDimension * 1.2f * p,
@@ -555,7 +630,7 @@ private fun PreviewOverlay(state: KbState, ink: Color) {
                     Box(
                         Modifier
                             .size(cell.toDp(), h.toDp())
-                            .background(if (i == p.selected) ACCENT.copy(alpha = 0.85f) else Color.Transparent),
+                            .background(if (i == p.selected) accentOf(state.settings).copy(alpha = 0.9f) else Color.Transparent),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(a, color = if (i == p.selected) Color.White else ink, fontSize = 24.sp)
@@ -685,5 +760,34 @@ private fun GlobeIcon(color: Color) {
             style = st,
         )
         drawLine(color, Offset(center.x - r, center.y), Offset(center.x + r, center.y), st.width)
+    }
+}
+
+@Composable
+private fun OneHandIcon(color: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val st = Stroke(1.6.dp.toPx(), join = StrokeJoin.Round)
+        drawRoundRect(color, topLeft = Offset(size.width * 0.38f, size.height * 0.2f),
+            size = androidx.compose.ui.geometry.Size(size.width * 0.55f, size.height * 0.6f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()), style = st)
+        drawLine(color, Offset(size.width * 0.08f, size.height * 0.5f), Offset(size.width * 0.28f, size.height * 0.5f), st.width, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.08f, size.height * 0.5f), Offset(size.width * 0.16f, size.height * 0.4f), st.width, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.08f, size.height * 0.5f), Offset(size.width * 0.16f, size.height * 0.6f), st.width, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ExpandIcon(color: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val sw = 1.8.dp.toPx()
+        val p = Path().apply {
+            moveTo(w * 0.15f, h * 0.4f); lineTo(w * 0.15f, h * 0.15f); lineTo(w * 0.4f, h * 0.15f)
+            moveTo(w * 0.6f, h * 0.85f); lineTo(w * 0.85f, h * 0.85f); lineTo(w * 0.85f, h * 0.6f)
+            moveTo(w * 0.6f, h * 0.15f); lineTo(w * 0.85f, h * 0.15f); lineTo(w * 0.85f, h * 0.4f)
+            moveTo(w * 0.15f, h * 0.6f); lineTo(w * 0.15f, h * 0.85f); lineTo(w * 0.4f, h * 0.85f)
+        }
+        drawPath(p, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }

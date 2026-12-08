@@ -293,6 +293,12 @@ class CristalIME : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner
         updateSuggestions()
     }
 
+    override fun setMode(mode: String) {
+        val n = state.settings.copy(mode = mode)
+        state.settings = n
+        SettingsStore.save(this, n)
+    }
+
     override fun moveCursor(steps: Int) {
         val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
         repeat(kotlin.math.abs(steps)) { sendDownUpKeyEvents(code) }
